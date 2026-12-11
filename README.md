@@ -6,7 +6,7 @@ Browser Grid turns the laptops and smartphones on a local network into temporary
 
 This is a Parallel & Distributed Computing (Lab) project at Bahria University Islamabad, Department of Artificial Intelligence.
 
-> **Status: proposal stage.** This repository currently holds the project proposal. No implementation or measurements exist yet; every result will come from the evaluation stage.
+> **Status: proposal stage.** This repository holds the project proposal (version 2) and the execution plan. No implementation exists yet; apart from a preliminary single-thread kernel benchmark, every result will come from the evaluation stage.
 
 ## Team
 
@@ -18,8 +18,12 @@ This is a Parallel & Distributed Computing (Lab) project at Bahria University Is
 
 ## Proposal
 
-- [Browser_Grid_PDC_Proposal.pdf](proposal/Browser_Grid_PDC_Proposal.pdf) (4 pages)
-- [Browser_Grid_PDC_Proposal.docx](proposal/Browser_Grid_PDC_Proposal.docx) (editable)
+- [Browser_Grid_PDC_Proposal.pdf](proposal/Browser_Grid_PDC_Proposal.pdf) (version 2, 7 pages) and the editable [.docx](proposal/Browser_Grid_PDC_Proposal.docx)
+- [Browser_Grid_Review_and_Execution_Plan.pdf](docs/Browser_Grid_Review_and_Execution_Plan.pdf) and the editable [.docx](docs/Browser_Grid_Review_and_Execution_Plan.docx). Part A reviews the first version and lists every change made in version 2. Part B is the plan for building, testing and evaluating the system:
+  - design decisions and the message protocol;
+  - the repository layout;
+  - a week-by-week schedule with owners and completion criteria;
+  - the test strategy, the experiment protocol and a cut line if time runs short.
 
 ## Problem statement
 
@@ -29,28 +33,36 @@ Parallel and distributed computing is usually practised with MPI or OpenMP on a 
 
 **How can an unreliable, heterogeneous set of everyday devices be organised to execute a parallel workload correctly and efficiently, and how much speedup can such a system achieve in practice?**
 
+**Research questions:**
+1. **RQ1.** How close does pull-based dynamic scheduling come to the ideal speedup of a heterogeneous device pool, and how much better is it than a static equal split?
+2. **RQ2.** How does task granularity (chunk size) trade communication overhead against load balance, and how much does prefetching hide network latency?
+3. **RQ3.** What does fault tolerance cost: how much longer does a job take when devices leave part-way, and is every task still counted exactly once?
+
 ## How it works
 
 Browser Grid follows the **master–worker model**. The coordinator holds a queue of tasks. A user opens the project web page (or scans a QR code) and presses **Join**. The device then becomes a worker: it repeatedly requests a task, computes it in the background, returns the result and requests the next one.
 
-The primary workload is **Mandelbrot fractal rendering**: each band of image rows can be computed independently, which makes progress easy to see. **Monte Carlo estimation of π** is an optional second workload.
+The primary workload is **Mandelbrot fractal rendering**: each band of image rows can be computed independently. It is chosen deliberately: the cost of a band varies by orders of magnitude, because bands that cross the set need far more iterations, so it is a genuine test of load balancing. **Monte Carlo estimation of π** is an optional second workload; each task uses its own seeded random-number stream, so a reassigned task produces exactly the same result.
 
 Participation is always voluntary and visible. A device works only while its user keeps the page open, it can leave at any time, and the system never runs hidden computation.
 
 ![System architecture: coordinator, browser workers connected over WebSockets, and the live dashboard](docs/figures/architecture.png)
 *Figure 1. System architecture: coordinator, browser workers connected over WebSockets, and the live dashboard.*
 
-The coordinator has four parts: the **task queue**, a **pull-based scheduler**, a **heartbeat monitor** and a **result aggregator**. Worker devices run one Web Worker thread per available CPU core.
+The coordinator has four parts: the **task queue**, a **pull-based scheduler**, a **heartbeat monitor** and a **result aggregator**. Each worker device holds one WebSocket connection; a small local queue on the page feeds a pool of Web Worker threads, one per available CPU core.
 
 ### Task scheduling and fault tolerance
 
-- Each task moves through three states: **Pending → Assigned → Completed**.
-- When a worker requests work, the coordinator assigns the next pending task and records the time.
-- Workers send a short heartbeat at a fixed interval while they are connected.
-- If the heartbeats stop, or a task is not returned within a timeout, the task returns to Pending and goes to another worker.
-- A late result for a task that is already completed is ignored, so no result is counted twice.
-- When every task is completed, the aggregator assembles the final output.
-- **Optional result verification:** a small random sample of tasks is computed by two different workers and compared, similar to BOINC's redundant computing. Mismatches are flagged on the dashboard.
+- Each task has an ID and moves through three states: **Pending → Assigned → Completed**. Every assignment records the device, the time and an attempt number.
+- Devices receive up to k tasks at a time (**prefetch**), so the next task is already waiting when the previous one finishes.
+- Workers send a heartbeat every few seconds; a device that misses several in a row is treated as lost.
+- A task's **timeout adapts to its device** (a multiple of that device's average task time), so slow phones are not mistaken for failed ones.
+- Tasks of a lost device, and any task that exceeds its timeout, return to Pending and are reassigned with a new attempt number.
+- When the queue is empty but tasks are still running, idle devices receive **speculative copies** of the oldest unfinished tasks; the first result wins.
+- A result is accepted only once per task ID, so nothing is counted twice.
+- The coordinator periodically **checkpoints** completed results, so it can resume a job after a restart.
+- At the end, the assembled image's hash is compared with a **serial reference** run.
+- **Optional result verification:** a sample of tasks is computed on two devices. Results are deterministic (IEEE-754 arithmetic), so the copies are compared by hash, similar to BOINC's redundant computing.
 
 ![Task lifecycle and workflow, including timeout-based reassignment](docs/figures/task-lifecycle.png)
 *Figure 2. Task lifecycle and workflow, including timeout-based reassignment.*
@@ -60,23 +72,24 @@ The coordinator has four parts: the **task queue**, a **pull-based scheduler**, 
 
 ## Objectives
 
-1. Implement a coordinator that decomposes a job into independent tasks and distributes them over WebSockets.
-2. Implement browser workers that use Web Workers to compute tasks on multiple CPU cores.
-3. Apply dynamic, pull-based load balancing across devices of different speeds.
-4. Provide fault tolerance through heartbeats, timeouts and task reassignment.
-5. Build a live dashboard and evaluate speedup, efficiency and the effect of chunk size.
+1. Implement a coordinator that decomposes a job into independent tasks, distributes them over WebSockets and assembles a final image that is bit-identical to a serial reference.
+2. Implement browser workers that run one Web Worker per CPU core and keep a few tasks in flight (prefetch), so devices do not sit idle waiting for the network.
+3. Apply dynamic, pull-based load balancing and show that it finishes jobs faster than a static equal split on a heterogeneous device pool.
+4. Provide fault tolerance through heartbeats, adaptive timeouts and task reassignment, so a job finishes correctly, with no task lost or counted twice, when devices leave part-way.
+5. Build a live dashboard and evaluate speedup, capacity-normalised efficiency, the effect of chunk size and the cost of failures.
 
 ## PDC concepts applied
 
 | Concept | Where it appears in Browser Grid |
 |---|---|
-| Task decomposition | The image is split into bands of rows. Each band is an independent task, so workers never need to communicate with each other. |
+| Task decomposition | The image is split into bands of rows. Each band is an independent task, so workers never need to communicate with each other. Band costs are highly uneven, which is what makes scheduling matter. |
 | Master–worker model | The coordinator (master) owns the task queue and assembles the output; each browser is a worker. |
-| Dynamic load balancing | Workers pull a new task only when idle, so faster devices automatically complete more tasks. |
-| Granularity | Chunk size is configurable. Very small chunks increase messaging cost; very large chunks reduce balance near the end of a job. |
-| Communication overhead | Every task needs a request, a task message and a result message; network time is compared with compute time. |
-| Fault tolerance | Heartbeats and timeouts detect lost workers, and their unfinished tasks return to the queue. |
-| Performance metrics | Speedup S(p) = T₁ / Tₚ and efficiency E(p) = S(p) / p, compared with Amdahl's Law S(p) = 1 / ((1 − f) + f / p), where f is the parallel fraction of the job. |
+| Dynamic load balancing | Workers pull a new task only when idle, so faster devices automatically complete more tasks. A static equal split is the baseline for comparison. |
+| Granularity | Chunk size is configurable. Very small chunks increase messaging cost; very large chunks unbalance the end of a job. Guided self-scheduling (chunks shrink as the queue empties) is compared with fixed sizes. |
+| Communication overhead and latency hiding | Results travel as compact binary frames (one byte per pixel), and each device keeps k tasks in flight so computation overlaps communication. |
+| Fault tolerance | Heartbeats and adaptive timeouts detect lost or slow workers, and their tasks return to the queue; near the end of a job unfinished tasks are re-executed speculatively, like MapReduce backup tasks. |
+| Determinism and verification | Every device computes bit-identical results for the same task, so duplicates are compared by hash and the final image is checked against a serial reference. |
+| Performance metrics | Speedup S(p) = T₁ / Tₚ and efficiency E(p) = S(p) / p, compared with Amdahl's Law S(p) = 1 / ((1 − f) + f / p). Because devices differ, results are also compared with the ideal speedup of the actual pool, S_ideal = Σ rᵢ / r_ref (rᵢ = measured solo throughput of device i), and the serial fraction is estimated with the Karp–Flatt metric. |
 
 ## Technology
 
@@ -87,36 +100,66 @@ The coordinator has four parts: the **task queue**, a **pull-based scheduler**, 
 | JavaScript Web Workers | Parallel computation in the browser | Inside each worker device, one thread per core |
 | HTML / CSS / JavaScript | Join page and dashboard | Worker devices and the monitoring screen |
 | HTML5 Canvas + Chart.js | Draw the fractal and live charts | Dashboard result, throughput and speedup panels |
+| Screen Wake Lock API | Keeps a phone's screen on, so the browser does not suspend the worker page | Worker page on phones |
+| Seeded PRNG | Reproducible random numbers for the Monte Carlo workload | Monte Carlo tasks |
 | QR code | Quick joining | Displayed on the coordinator screen |
 
-Everything runs on a local Wi-Fi network, with no database, user accounts or cloud services.
+Everything runs on a dedicated local Wi-Fi network (a router or phone hotspot), with no database, user accounts or cloud services.
 
 ## Methodology
 
-1. **Job definition:** choose the workload and its parameters, such as image size and iteration limit.
-2. **Task decomposition:** split the job into independent chunks and place them in the task queue.
-3. **Worker registration:** devices open the page, press Join and connect over WebSockets.
-4. **Task distribution:** idle workers pull the next pending task (dynamic load balancing).
-5. **Parallel computation:** each worker computes its task with Web Workers across its CPU cores.
-6. **Fault handling:** heartbeats and timeouts detect failed workers, and their tasks are reassigned.
-7. **Result aggregation:** the coordinator places each partial result into the final output.
-8. **Performance evaluation:** measure execution time, speedup and efficiency for different numbers of workers and chunk sizes, with single-device execution as the baseline.
+1. **Job definition:** choose the workload and its parameters: image size, iteration limit, chunk size and scheduling policy.
+2. **Reference run:** compute the job serially on the coordinator to obtain T₁ and the reference hash.
+3. **Task decomposition:** split the job into independent chunks and place them in the task queue.
+4. **Worker registration and calibration:** devices join over WebSockets and run a short calibration task, giving each device's solo throughput rᵢ.
+5. **Task distribution:** idle workers pull the next pending tasks (dynamic load balancing with prefetch); the static split is used only as the baseline.
+6. **Parallel computation:** each device computes its tasks with Web Workers across its CPU cores.
+7. **Fault handling:** heartbeats and adaptive timeouts detect failed or slow workers, and their tasks are reassigned.
+8. **Aggregation and verification:** the coordinator assembles the output and checks it against the reference hash.
+9. **Performance evaluation:** run the experiments below and report speedup, efficiency, capacity efficiency and the Karp–Flatt serial fraction.
+
+## Evaluation plan
+
+All experiments use the Mandelbrot workload at 2048 × 2048 pixels with an iteration limit of 20,000, split into 16-row bands unless stated otherwise. Each configuration is run five times after one discarded warm-up run, on the same dedicated Wi-Fi network, and the median and spread are reported.
+
+| ID | Experiment | Varied | Measured |
+|---|---|---|---|
+| E1 | Single-device scaling | Web Worker threads on one laptop: 1, 2, 4, … up to its core count | Time, speedup, efficiency; Amdahl fit and Karp–Flatt serial fraction |
+| E2 | Multi-device scaling | Number of devices, from 1 up to all available laptops and phones | Speedup against S_ideal, capacity efficiency, share of tasks per device |
+| E3 | Scheduling policy | Static equal split vs dynamic pull | Makespan, idle time per device |
+| E4 | Granularity | Chunk size 1, 4, 16 and 64 rows; guided self-scheduling | Makespan, communication share of time, length of the job's tail |
+| E5 | Latency hiding | Prefetch depth k = 1, 2, 4 | Device idle time between tasks, makespan |
+| E6 | Fault injection | Close 1 (then 2) of N devices at about 50% progress | Extra time vs a fault-free run, reassigned tasks, output hash |
+
+**Preliminary kernel benchmark** (single thread, Node.js, cloud test machine):
+- **Chosen job:** about 37 s on one thread but only 4 MiB of results, so computation dominates transfer even over Wi-Fi. A 4096 × 4096 image at 1,000 iterations computes in about 7 s but produces 16 MiB, which would make communication dominant.
+- **Band costs:** from about 0.1 ms to 1 s. A static contiguous split of the 128 bands among 4 equal workers would leave the slowest with 1.96 times its fair share, capping the speedup at 2.04. This is the imbalance dynamic scheduling is designed to remove.
 
 ## Expected outcomes
 
-- A working browser-based master–worker distributed computing platform.
+- A working browser-based master–worker distributed computing platform whose output is verified against a serial reference.
 - Parallel execution of at least one workload across multiple heterogeneous devices.
-- Dynamic load balancing and fault-tolerant task reassignment.
+- Dynamic load balancing with prefetching, compared quantitatively with static partitioning.
+- Fault-tolerant execution in which no task is lost or counted twice when devices leave.
 - A live monitoring dashboard.
-- A performance evaluation comparing single-device and multi-device execution:
-  - speedup and efficiency;
-  - the effect of chunk size;
-  - a discussion with reference to Amdahl's Law.
+- A performance evaluation reporting speedup, efficiency, capacity efficiency, the effects of chunk size and prefetch depth, and the cost of failures, discussed with reference to Amdahl's Law.
 
 ![Illustrative dashboard mockup (conceptual only)](docs/figures/dashboard-mockup.png)
 *Figure 4. Illustrative dashboard mockup (conceptual only). The speedup panel shows theoretical curves, not measured results.*
 
-## Scope and limitations
+## Work plan
+
+| Phase | Week | Work | Milestone |
+|---|---|---|---|
+| 1. Core system | 1 | Coordinator, task queue, message protocol, Mandelbrot kernel, serial reference and hash; Wi-Fi connectivity test | One laptop renders a correct image through the coordinator |
+| 2. Parallel workers | 2 | Web Worker pool, prefetch, join page with QR code, multi-device runs | A correct image from several devices |
+| 3. Robustness and baselines | 3 | Heartbeats, adaptive timeouts, reassignment, speculative tail, checkpointing, static split, guided chunks | A fault-injection run finishes with a matching hash |
+| 4. Dashboard and evaluation | 4 | Live dashboard, device calibration, experiments E1–E6 | Measurements and charts |
+| 5. Report and demo | 5 | Analysis, final report, live demonstration | Final submission |
+
+Weeks are counted from the project start. Owners, completion criteria and the test strategy are in the [execution plan](docs/Browser_Grid_Review_and_Execution_Plan.pdf).
+
+## Scope, limitations and risks
 
 | Included | Not included |
 |---|---|
@@ -124,11 +167,17 @@ Everything runs on a local Wi-Fi network, with no database, user accounts or clo
 | Dynamic load balancing; heartbeat-based failure detection and reassignment | Payment or reward systems for volunteers; GPU computing (WebGPU) |
 | One primary workload (optional second); live dashboard and performance measurements | Running arbitrary user-submitted code; hidden computation without consent |
 
-**Limitations:**
-- Wi-Fi latency adds communication overhead, so very small tasks may not speed up.
-- Mobile browsers may throttle or pause background pages, so phones must keep the page open, and computing uses their battery.
-- Device speeds vary widely, so results depend on the devices present.
-- The coordinator is a single point of failure: if it stops, the job stops.
+| Risk | Mitigation |
+|---|---|
+| Campus Wi-Fi often blocks traffic between devices (client isolation) | Run on a dedicated router or phone hotspot; test connectivity in Week 1 |
+| Mobile browsers suspend background pages and their workers | Screen Wake Lock on the worker page; users keep the page in front; heartbeats detect suspended devices |
+| The wake lock is available only on secure (HTTPS) pages in some browsers, and the LAN page is plain HTTP | Serve the page over HTTPS with a locally trusted certificate, or lengthen phone screen timeouts during runs |
+| Wi-Fi bandwidth and latency | Binary results, prefetching and a compute-heavy job; communication time is measured separately |
+| Results depend on which devices are present | Calibrate every device and report capacity efficiency against S_ideal, with the device list |
+| Phones heat up, throttle and use battery | Keep runs short, keep phones charging, watch per-device throughput |
+| The coordinator is a single point of failure | Periodic checkpoints let a restarted coordinator resume the job |
+
+**Limitations:** very small tasks cannot speed up over Wi-Fi, results are specific to the devices present, and even with checkpointing a coordinator failure pauses the job until it restarts.
 
 ## References
 
@@ -139,3 +188,7 @@ Everything runs on a local Wi-Fi network, with no database, user accounts or clo
 5. MDN Web Docs, "Web Workers API." https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API
 6. MDN Web Docs, "The WebSocket API (WebSockets)." https://developer.mozilla.org/en-US/docs/Web/API/WebSockets_API
 7. A. Grama, A. Gupta, G. Karypis, and V. Kumar, *Introduction to Parallel Computing*, 2nd ed., Addison-Wesley, 2003.
+8. C. D. Polychronopoulos and D. J. Kuck, "Guided self-scheduling: A practical scheduling scheme for parallel supercomputers," *IEEE Trans. Comput.*, vol. C-36, no. 12, pp. 1425–1439, Dec. 1987.
+9. J. Dean and S. Ghemawat, "MapReduce: Simplified data processing on large clusters," *Proc. 6th USENIX OSDI*, 2004, pp. 137–150.
+10. A. H. Karp and H. P. Flatt, "Measuring parallel processor performance," *Commun. ACM*, vol. 33, no. 5, pp. 539–543, May 1990.
+11. MDN Web Docs, "Screen Wake Lock API." https://developer.mozilla.org/docs/Web/API/Screen_Wake_Lock_API
