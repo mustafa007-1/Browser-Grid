@@ -1,0 +1,10 @@
+node_modules/
+checkpoints/
+results/*.csv
+results/*.json
+!results/.gitkeep
+*.log
+.DS_Store
+certs/
+results/*.jsonl
+results/timelines/

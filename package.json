@@ -1,0 +1,25 @@
+{
+  "name": "browser-grid",
+  "version": "1.0.0",
+  "description": "Browser-based volunteer computing platform for parallel task execution (PDC lab project)",
+  "type": "module",
+  "private": true,
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node coordinator/server.js",
+    "reference": "node bench/reference.js",
+    "sim": "node bench/sim-devices.js",
+    "experiment": "node bench/run-experiment.js",
+    "test": "node --test test/*.test.js",
+    "test:e2e": "node --test test/e2e/*.test.js"
+  },
+  "dependencies": {
+    "chart.js": "^4.4.0",
+    "qrcode": "^1.5.4",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.48.0"
+  },
+  "license": "MIT"
+}
