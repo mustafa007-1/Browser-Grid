@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Browser Grid — dashboard</title>
+<link rel="stylesheet" href="/style.css">
+<style>
+  main { grid-template-columns: minmax(320px, 1fr) minmax(360px, 1.1fr); align-items: start; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  #image { width: 100%; max-width: 640px; aspect-ratio: 1; image-rendering: auto; background: #000; border-radius: 6px; display: block; }
+  #qr { width: 150px; height: 150px; background: #fff; border-radius: 6px; padding: 4px; }
+  .stats { display: flex; gap: 18px; flex-wrap: wrap; margin: 10px 0; }
+  .controls { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px 10px; }
+  .controls input, .controls select { width: 100%; }
+  .span2 { grid-column: span 2; }
+  #chartWrap { height: 200px; }
+  .full { grid-column: 1 / -1; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Browser Grid</h1><span class="sub">coordinator dashboard</span>
+  <span class="sub" id="conn">connecting…</span>
+</header>
+<main>
+  <div style="display:grid; gap:16px">
+    <section>
+      <h2>Output</h2>
+      <canvas id="image" width="512" height="512"></canvas>
+      <div class="row" style="margin-top:8px">
+        <label>Colour by <select id="colorBy"><option value="value">iterations</option><option value="device">device</option></select></label>
+        <span class="muted" id="mcValue"></span>
+      </div>
+    </section>
+    <section>
+      <h2>Join this grid</h2>
+      <div class="row" style="align-items:start">
+        <img id="qr" alt="QR code with the join link">
+        <div style="display:grid; gap:6px">
+          <select id="urlPick"></select>
+          <a id="joinLink" target="_blank"></a>
+          <span class="muted">Phones and laptops on the same network open this link.<br>
+            Campus Wi-Fi often blocks device-to-device traffic; a phone hotspot works.</span>
+        </div>
+      </div>
+    </section>
+  </div>
+  <div style="display:grid; gap:16px">
+    <section>
+      <h2>Job</h2>
+      <div class="controls">
+        <label>Workload <select id="kind"><option value="mandelbrot">Mandelbrot</option><option value="montecarlo">Monte Carlo π</option></select></label>
+        <label class="mb">Width <input id="width" type="number" value="2048" min="16" max="8192"></label>
+        <label class="mb">Height <input id="height" type="number" value="2048" min="16" max="8192"></label>
+        <label class="mb">Max iterations <input id="maxIter" type="number" value="20000" min="1"></label>
+        <label class="mc" hidden>Blocks <input id="blocks" type="number" value="2048" min="1"></label>
+        <label class="mc" hidden>Samples / block <input id="samplesPerBlock" type="number" value="200000" min="1"></label>
+        <label>Policy <select id="policy"><option>dynamic</option><option>static</option><option>guided</option></select></label>
+        <label>Chunk (units) <input id="chunk" type="number" value="16" min="1"></label>
+        <label>Prefetch <input id="prefetch" type="number" value="2" min="0" max="16"></label>
+        <label>Threads / device <input id="threadsPerDevice" type="number" value="0" min="0" max="16" title="0 = all cores"></label>
+        <label>Max devices <input id="maxDevices" type="number" value="0" min="0" title="0 = all"></label>
+        <label>Speculation <select id="speculative"><option value="true">on</option><option value="false">off</option></select></label>
+        <label>Fault at % <input id="faultAt" type="number" value="" min="0" max="100" placeholder="off"></label>
+        <label>Rejoin after s <input id="rejoin" type="number" value="0" min="0"></label>
+        <label class="span2">Label <input id="label" placeholder="e.g. E2 p=3"></label>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <button class="primary" id="startBtn">Start job</button>
+        <button id="stopBtn">Stop</button>
+        <span id="msg" class="muted"></span>
+      </div>
+      <div class="stats">
+        <div class="stat"><span class="k">Progress</span><span class="big" id="pct">–</span></div>
+        <div class="stat"><span class="k">Elapsed</span><span class="big" id="elapsed">–</span></div>
+        <div class="stat"><span class="k">Speed-up vs T₁</span><span class="big" id="speedup">–</span></div>
+        <div class="stat"><span class="k">Ideal (Σ speeds)</span><span class="big" id="sideal">–</span></div>
+      </div>
+      <div class="bar"><div id="bar"></div></div>
+      <p class="muted" id="jobInfo" style="margin-bottom:0"></p>
+    </section>
+    <section>
+      <h2>Devices</h2>
+      <table>
+        <thead><tr><th>Device</th><th class="num">Threads</th><th class="num">Speed</th><th class="num">In flight</th>
+          <th class="num">Tasks</th><th class="num">Units</th><th class="num">ms/unit</th><th class="num">Idle</th></tr></thead>
+        <tbody id="devices"></tbody>
+      </table>
+    </section>
+    <section>
+      <h2>Throughput (units/s)</h2>
+      <div id="chartWrap"><canvas id="chart"></canvas></div>
+    </section>
+  </div>
+  <section class="full">
+    <h2>Runs</h2>
+    <table>
+      <thead><tr><th>#</th><th>Label</th><th>Policy</th><th class="num">Chunk</th><th class="num">Pref.</th><th class="num">Devices</th>
+        <th class="num">Time (s)</th><th class="num">S</th><th class="num">S ideal</th><th class="num">S / S ideal</th>
+        <th class="num">Reassigned</th><th class="num">Spec.</th><th>Hash</th></tr></thead>
+      <tbody id="history"></tbody>
+    </table>
+  </section>
+</main>
+<script src="/vendor/chart.umd.js"></script>
+<script type="module" src="/dashboard.js"></script>
+</body>
+</html>

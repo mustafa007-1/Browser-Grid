@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Browser Grid — join</title>
+<link rel="stylesheet" href="/style.css">
+<style>
+  main { max-width: 520px; margin: 0 auto; }
+  .status { font-size: 22px; font-weight: 650; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px; }
+</style>
+</head>
+<body>
+<header><h1>Browser Grid</h1><span class="sub">this device is a worker</span></header>
+<main>
+  <section>
+    <div class="status" id="status">starting…</div>
+    <p class="muted" id="hint">Keep this tab open and the screen on while a job runs.</p>
+    <div class="row">
+      <button id="toggle" class="primary">Pause</button>
+      <label>Name <input id="name" maxlength="40" size="16"></label>
+    </div>
+  </section>
+  <section>
+    <h2>This device</h2>
+    <div class="grid2">
+      <div class="stat"><span class="k">Threads</span><span id="threads" class="big">–</span></div>
+      <div class="stat"><span class="k">Tasks done</span><span id="tasks" class="big">0</span></div>
+      <div class="stat"><span class="k">Units done</span><span id="units">0</span></div>
+      <div class="stat"><span class="k">Running / queued</span><span id="busy">0 / 0</span></div>
+      <div class="stat"><span class="k">Calibration</span><span id="calib">–</span></div>
+      <div class="stat"><span class="k">Screen wake lock</span><span id="wake">–</span></div>
+    </div>
+    <p class="muted" id="last"></p>
+  </section>
+</main>
+<script type="module" src="/worker-page.js"></script>
+</body>
+</html>
