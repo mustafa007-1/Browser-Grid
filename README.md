@@ -6,7 +6,7 @@ Browser Grid turns the laptops and smartphones on a local network into temporary
 
 This is a Parallel & Distributed Computing (Lab) project at Bahria University Islamabad, Department of Artificial Intelligence.
 
-> **Status: implemented, evaluation pending.** The coordinator, browser workers, dashboard, fault tolerance, baselines and experiment tooling are built and tested (unit tests, simulated-device tests and a headless-Chrome end-to-end test). Experiments E1–E6 still have to be run on the group's real laptops and phones; no measured results are reported yet.
+> **Status: implemented and tested; final report written; real-device evaluation pending.** The coordinator, browser workers, dashboard, fault tolerance, four scheduling policies and the experiment tooling are complete and covered by 38 automated tests. Experiments E1–E6 have been **rehearsed** on a 2-core cloud machine with one real Chrome tab and simulated devices; they still have to be run on the group's laptops and phones (protocol in Appendix A of the report).
 
 ## Team
 
@@ -15,6 +15,16 @@ This is a Parallel & Distributed Computing (Lab) project at Bahria University Is
 | Submitted by | Qasim Mustafa | 01-136232-079 |
 | Group member | Mustafa Waheed | 01-136232-101 |
 | Group member | Abdullah Khan | 01-136232-085 |
+
+## Final report
+
+- [Browser_Grid_Final_Report.pdf](docs/report/Browser_Grid_Final_Report.pdf) (17 pages) and the editable [.docx](docs/report/Browser_Grid_Final_Report.docx): design, implementation, testing, rehearsal results for E1–E6, discussion, the real-device evaluation protocol (Appendix A) and a live demo script (Appendix B).
+- Rehearsal data: [docs/rehearsal/](docs/rehearsal/) (CSV, figures and summary tables). Headline numbers on four simulated devices of speed 1, ½, ⅓ and ¼:
+  - dynamic scheduling was 1.92× faster than a static equal split;
+  - 4-row tasks reached 0.87 of the pool's ideal speedup, while guided self-scheduling performed worst (a speed-weighted variant recovered most of the loss);
+  - prefetching did not help on a network with no latency;
+  - losing a device at 50% cost 3% with speculative re-execution and 7% without.
+  - Every one of the 69 recorded runs reproduced the serial output bit for bit.
 
 ## Proposal
 
@@ -62,16 +72,16 @@ python3 bench/analyse.py                                       # figures in resu
 | E1 | 1, 2, 4, 8, 16 threads on the first device that joined (up to its core count) | Amdahl fit and Karp–Flatt serial fraction |
 | E2 | 1 … N devices, every thread on each | Speed-up against S_ideal from each device's calibration |
 | E3 | Static equal split vs dynamic pull | Static gets no speculation, as a pure baseline |
-| E4 | Chunk 1, 4, 16, 64 rows; guided self-scheduling | Utilisation shows the communication share |
+| E4 | Chunk 1, 4, 16, 64 rows; guided and speed-weighted guided scheduling | Utilisation shows the communication share |
 | E5 | Prefetch 0, 1, 2, 4 | |
-| E6 | No fault; one device removed at 50% with and without speculation; two devices removed (with 3 or more devices) | The removed device reconnects after 1 s but sits out the rest of that job |
+| E6 | No fault, with and without speculation; one device removed at 50%, with and without speculation; two devices removed (with 3 or more devices) | The removed device reconnects after 1 s but sits out the rest of that job |
 
-Each run appends a row to `results/experiments.csv`: makespan, T1, speed-up, efficiency per thread, S_ideal, capacity efficiency (S / S_ideal), Karp–Flatt e, utilisation (compute time / available thread-time), reassigned tasks, timeouts, speculative copies, duplicates, devices lost, MB received and the hash check. Progress-over-time curves go to `results/timelines/` for the E6 plot. `--job small` runs a 512 × 512 job for a quick rehearsal (run `npm run reference -- --job small` first).
+Each run appends a row to `results/experiments.csv`: makespan, T1, speed-up, efficiency per thread, S_ideal, capacity efficiency (S / S_ideal), Karp–Flatt e, utilisation (compute time / available thread-time), reassigned tasks, timeouts, speculative copies, duplicates, devices lost, MB received and the hash check. Progress-over-time curves go to `results/timelines/` for the E6 plot. `--job medium` (1024 × 1024, 10,000 iterations, ~5 s serial) or `--job small` runs a quicker rehearsal (run `npm run reference -- --job <name>` first).
 
 ## Tests
 
 ```bash
-npm test            # unit tests + simulated-device tests (35 tests, ~30 s)
+npm test            # unit tests + simulated-device tests (37 tests, ~30 s)
 npm run test:e2e    # headless Chrome: two browser tabs as workers and the dashboard (needs Chrome; CHROME_PATH to override)
 ```
 
@@ -82,7 +92,7 @@ The simulated-device tests run the real coordinator and check, for every case, t
 ```
 coordinator/
   server.js        HTTP + WebSocket server, job life cycle, fault injection, checkpoints, metrics
-  scheduler.js     task queue and policies (dynamic, static, guided), heartbeats, adaptive timeouts,
+  scheduler.js     task queue and policies (dynamic, static, guided, weighted), heartbeats, adaptive timeouts,
                    reassignment, speculative copies, exactly-once acceptance (pure logic, no I/O)
   job.js           job validation, result aggregation, SHA-256 of the output
   checkpoint.js    atomic checkpoint files (completed ranges + partial output)
@@ -94,7 +104,9 @@ shared/            code that runs in the browser and in Node
 public/            join page, dashboard, compute worker, styles
 bench/             serial reference, simulated devices, experiment runner, analysis (Python)
 test/              unit and simulation tests; test/e2e: headless Chrome
-proposal/, docs/   proposal v2 and the review and execution plan
+docs/report/       final project report (PDF + docx)
+docs/rehearsal/    rehearsal CSV, figures and tables used in the report
+proposal/, docs/   proposal v2, the review and execution plan, figures and screenshots
 ```
 
 ## Protocol
@@ -105,7 +117,7 @@ Workers connect to `/ws/worker`, dashboards to `/ws/dash`. Control messages are 
 |---|---|---|
 | `hello` | worker → coordinator | `deviceId`, `name`, `cores`, `userAgent` |
 | `welcome` | coordinator → worker | `workerId`, `index`, `threads`, current `job` (or null), `jobSeq`, `prefetch` |
-| `calibrate` / `calibrated` | both | fixed 256 × 256 task run on all threads; reply `ms`, `threads` |
+| `calibrate` / `calibrated` | both | fixed 384 × 384 task (5,000 iterations) run on all threads, best of two; reply `ms`, `threads` |
 | `job` | coordinator → worker | new `job`, `jobSeq`, `prefetch`, `threads` |
 | `request` | worker → coordinator | `n` tasks wanted (sent when tasks in hand < threads + prefetch) |
 | `tasks` | coordinator → worker | `jobSeq`, `tasks: [{taskId, attempt, start, count}]` (may be empty) |
@@ -180,7 +192,7 @@ The coordinator has four parts: the **task queue**, a **pull-based scheduler**, 
 | Task decomposition | The image is split into bands of rows. Each band is an independent task, so workers never need to communicate with each other. Band costs are highly uneven, which is what makes scheduling matter. |
 | Master–worker model | The coordinator (master) owns the task queue and assembles the output; each browser is a worker. |
 | Dynamic load balancing | Workers pull a new task only when idle, so faster devices automatically complete more tasks. A static equal split is the baseline for comparison. |
-| Granularity | Chunk size is configurable. Very small chunks increase messaging cost; very large chunks unbalance the end of a job. Guided self-scheduling (chunks shrink as the queue empties) is compared with fixed sizes. |
+| Granularity | Chunk size is configurable. Very small chunks increase messaging cost; very large chunks unbalance the end of a job. Guided self-scheduling (chunks shrink as the queue empties) and a speed-weighted variant are compared with fixed sizes. |
 | Communication overhead and latency hiding | Results travel as compact binary frames (one byte per pixel), and each device keeps k tasks in flight so computation overlaps communication. |
 | Fault tolerance | Heartbeats and adaptive timeouts detect lost or slow workers, and their tasks return to the queue; near the end of a job unfinished tasks are re-executed speculatively, like MapReduce backup tasks. |
 | Determinism and verification | Every device computes bit-identical results for the same task, so duplicates are compared by hash and the final image is checked against a serial reference. |

@@ -26,7 +26,7 @@ function drain(s, { skip = () => false } = {}) {
   return seen;
 }
 
-for (const policy of ['dynamic', 'static', 'guided']) {
+for (const policy of ['dynamic', 'static', 'guided', 'weighted']) {
   test(`${policy}: every unit is computed exactly once`, () => {
     const s = setup(policy);
     const seen = drain(s);
@@ -137,4 +137,17 @@ test('restoring from done ranges only schedules the rest', () => {
 
 test('mergeRanges joins overlapping and touching ranges', () => {
   assert.deepEqual(mergeRanges([[10, 5], [0, 10], [20, 1], [15, 2]]), [[0, 17], [20, 1]]);
+});
+
+test('weighted: a fast device gets a bigger chunk than a slow one', () => {
+  const s = new Scheduler();
+  s.addDevice('fast', { threads: 1 }, 0);
+  s.addDevice('slow', { threads: 1 }, 0);
+  s.devices.get('fast').calibration = { speed: 3, threads: 1 };
+  s.devices.get('slow').calibration = { speed: 1, threads: 1 };
+  s.startJob(1, 1000, { policy: 'weighted', chunk: 4, maxChunk: 1000, prefetch: 0, speculative: false }, 0);
+  const [f] = s.request('fast', 1, 0);
+  const [w] = s.request('slow', 1, 0);
+  assert.equal(f.count, 375);                 // 1000 * 3/4 / 2
+  assert.equal(w.count, Math.ceil(625 / 4 / 2));
 });

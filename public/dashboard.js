@@ -66,9 +66,13 @@ const chart = new Chart($('chart'), {
 });
 
 function updateChart(timeline) {
+  // rate over a sliding 1 s window ending at each sample (samples arrive every ~0.5 s: the coordinator sends every other 250 ms tick)
   const pts = [];
-  for (let i = 2; i < timeline.length; i += 2) {             // ~1 s windows
-    const a = timeline[i - 2], b = timeline[i];
+  let j = 0;
+  for (let i = 1; i < timeline.length; i++) {
+    const b = timeline[i];
+    while (j < i - 1 && timeline[j + 1].t <= b.t - 1000) j++;
+    const a = timeline[j];
     const dt = (b.t - a.t) / 1000;
     if (dt > 0) pts.push({ x: b.t / 1000, y: (b.units - a.units) / dt });
   }

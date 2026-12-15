@@ -33,12 +33,14 @@ export const PRESETS = {
              { name: 'dynamic', sched: { ...BASE } }],
   // E4: task granularity
   E4: () => [1, 4, 16, 64].map(c => ({ name: `chunk=${c}`, sched: { ...BASE, chunk: c } }))
-    .concat([{ name: 'guided', sched: { ...BASE, policy: 'guided', chunk: 4, maxChunk: 256 } }]),
+    .concat([{ name: 'guided', sched: { ...BASE, policy: 'guided', chunk: 4, maxChunk: 256 } },
+             { name: 'weighted', sched: { ...BASE, policy: 'weighted', chunk: 4, maxChunk: 256 } }]),
   // E5: prefetch depth (hides network latency)
   E5: () => [0, 1, 2, 4].map(p => ({ name: `prefetch=${p}`, sched: { ...BASE, prefetch: p } })),
   // E6: one device removed at 50% progress. It reconnects after 1 s but sits out the rest of the job,
   // so the run measures recovery with one device fewer, and the next run has every device again.
   E6: ctx => [{ name: 'no fault', sched: { ...BASE } },
+              { name: 'no fault, speculation off', sched: { ...BASE, speculative: false } },
               { name: 'fault, speculation on', sched: { ...BASE }, fault: FAULT },
               { name: 'fault, speculation off', sched: { ...BASE, speculative: false }, fault: FAULT }]
     .concat(ctx.devices >= 3 ? [{ name: 'two faults', sched: { ...BASE }, fault: { ...FAULT, devices: 2 } }] : []),

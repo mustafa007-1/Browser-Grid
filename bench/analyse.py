@@ -10,6 +10,7 @@ Needs pandas, numpy, matplotlib.
 import argparse
 import json
 import os
+import textwrap
 
 import matplotlib
 matplotlib.use("Agg")
@@ -67,7 +68,7 @@ def bar_with_range(ax, labels, s, color):
     x = np.arange(len(labels))
     ax.bar(x, s["time"], color=color, width=0.6)
     ax.errorbar(x, s["time"], yerr=[s["time"] - s["tmin"], s["tmax"] - s["time"]], fmt="none", ecolor="#333", capsize=3, lw=1)
-    ax.set_xticks(x, labels)
+    ax.set_xticks(x, [textwrap.fill(str(l), 13) for l in labels], fontsize=8.5)
     ax.set_ylabel("makespan (s)")
     ax.grid(axis="x", visible=False)
 
@@ -87,6 +88,7 @@ def scaling_plot(s, xcol, xlabel, title, path, md):
         f = fit_amdahl(threads, sp)
         grid = np.linspace(threads.min(), threads.max(), 100)
         ax.plot(np.interp(grid, threads, p), amdahl(grid, f), "-", color=ORANGE, alpha=0.8, label=f"Amdahl fit, f = {f:.3f}")
+    ax.set_xticks(p, [str(int(v)) for v in p])
     ax.set_xlabel(xlabel); ax.set_ylabel("speed-up vs T1"); ax.set_title(title); ax.legend(fontsize=8)
     ax = axes[1]
     kf = karp_flatt(sp, threads)
@@ -141,12 +143,15 @@ def main():
         ("E3", "run", "E3: static split vs dynamic scheduling", "E3_static_vs_dynamic.png", BLUE),
         ("E4", "run", "E4: task size", "E4_chunk.png", ORANGE),
         ("E5", "run", "E5: prefetch depth", "E5_prefetch.png", GREEN),
-        ("E6", "run", "E6: one device removed at 50%", "E6_fault.png", RED),
+        ("E6", "run", "E6: devices removed at 50% progress", "E6_fault.png", RED),
     ]:
         sub = df[df.experiment == exp]
         if sub.empty:
             continue
         s = summarise(sub, [key])
+        if exp == "E6":                       # fault-free baselines first, then the fault runs
+            order = ["no fault", "no fault, speculation off", "fault, speculation on", "fault, speculation off", "two faults"]
+            s = s.assign(_o=s[key].map(lambda v: order.index(v) if v in order else 99)).sort_values("_o").drop(columns="_o").reset_index(drop=True)
         fig, ax = plt.subplots(figsize=(6.5, 3.6))
         bar_with_range(ax, list(s[key]), s, color)
         for i, r in s.iterrows():

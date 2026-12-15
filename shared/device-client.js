@@ -188,18 +188,16 @@ export class DeviceClient {
     this.calibrating = true;
     this.#set('calibrating');
     const n = this.pool.size;
-    const per = Math.ceil(job.height / n);
     // warm-up so every thread's JIT has compiled the kernel (the coordinator's reference is warm too)
     await Promise.all(Array.from({ length: n }, () => this.pool.run(job, 0, 4)));
-    const t0 = performance.now();
-    const parts = [];
-    for (let i = 0; i < n; i++) {
-      const start = i * per;
-      const count = Math.min(per, job.height - start);
-      if (count > 0) parts.push(this.pool.run(job, start, count));
+    let ms = Infinity;                       // best of 2 runs; 8-row pieces keep every thread busy to the end
+    for (let rep = 0; rep < 2; rep++) {
+      const t0 = performance.now();
+      const parts = [];
+      for (let start = 0; start < job.height; start += 8) parts.push(this.pool.run(job, start, Math.min(8, job.height - start)));
+      await Promise.all(parts);
+      ms = Math.min(ms, performance.now() - t0);
     }
-    await Promise.all(parts);
-    const ms = performance.now() - t0;
     this.stats.calibrationMs = ms;
     this.calibrating = false;
     this.#send({ type: MSG.CALIBRATED, ms, threads: n });

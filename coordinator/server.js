@@ -21,7 +21,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const MAX_THREADS = 16;
 // Fixed calibration task: every device renders it with all its threads; the coordinator renders
 // it once on one thread. speed_i = refMs / ms_i, and S_ideal = sum of speed_i over the devices used.
-export const CALIBRATION_JOB = Object.freeze({ kind: 'mandelbrot', width: 256, height: 256, maxIter: 5000,
+export const CALIBRATION_JOB = Object.freeze({ kind: 'mandelbrot', width: 384, height: 384, maxIter: 5000,
                                                cx: -0.75, cy: 0, span: 3 });
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -54,9 +54,13 @@ export class Coordinator {
 
   #measureReferenceCalibration() {
     computeUnits(CALIBRATION_JOB, 0, 16);                   // JIT warm-up
-    const t0 = performance.now();
-    computeUnits(CALIBRATION_JOB, 0, CALIBRATION_JOB.height);
-    return performance.now() - t0;
+    let best = Infinity;                                     // best of 3: the least disturbed measurement
+    for (let i = 0; i < 3; i++) {
+      const t0 = performance.now();
+      computeUnits(CALIBRATION_JOB, 0, CALIBRATION_JOB.height);
+      best = Math.min(best, performance.now() - t0);
+    }
+    return best;
   }
 
   // ------------------------------------------------------------------ workers
@@ -204,7 +208,8 @@ export class Coordinator {
                             devices: clampInt(spec.fault.devices, 1, 64, 1),
                             rejoinAfterMs: clampInt(spec.fault.rejoinAfterMs, 0, 3_600_000, 0),
                             sitOut: spec.fault.sitOut === true, fired: false, victims: [], removedIds: [] } : null,
-      startDevices: eligible.map(d => d.id), startSpeeds: eligible.map(d => d.calibration?.speed ?? null),
+      startDevices: eligible.map(d => d.id), // a device capped to fewer threads than it calibrated with (E1) counts pro rata
+      startSpeeds: eligible.map(d => d.calibration ? d.calibration.speed * Math.min(1, d.threads / d.calibration.threads) : null),
       startThreads: eligible.reduce((a, d) => a + d.threads, 0),
       reference: loadReference(job), resumed: Boolean(restored), progressLog: [],
     };

@@ -164,11 +164,11 @@ test('experiment runner: runs a preset through the HTTP API and writes CSV rows'
   const csv = join(dir, 'e.csv');
   const rows = await runExperiments({ url: `http://127.0.0.1:${srv.port}`, preset: 'E3,E6', jobName: 'tiny', reps: 1,
                                       warmup: 0, cooldownMs: 50, csv, log: () => {} });
-  assert.equal(rows.length, 5);                      // E3: static, dynamic; E6: 3 runs with 2 devices
+  assert.equal(rows.length, 6);                      // E3: static, dynamic; E6: 4 runs with 2 devices
   assert.ok(rows.every(r => r.hash === EXPECTED));
   const { readFileSync } = await import('node:fs');
   const lines = readFileSync(csv, 'utf8').trim().split('\n');
-  assert.equal(lines.length, 6);
+  assert.equal(lines.length, 7);
   const head = lines[0].split(',');
   const row = Object.fromEntries(lines[2].split(',').map((v, i) => [head[i], v]));
   assert.equal(row.experiment, 'E3');

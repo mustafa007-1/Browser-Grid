@@ -5,7 +5,7 @@
 // reassignment after a timeout, or a speculative copy near the end); the first result accepted for
 // a task wins and every other attempt is cancelled, so each task is counted exactly once.
 
-export const POLICIES = ['dynamic', 'static', 'guided'];
+export const POLICIES = ['dynamic', 'static', 'guided', 'weighted'];
 
 export const SCHED_DEFAULTS = Object.freeze({
   policy: 'dynamic',        // dynamic pull | static equal split | guided self-scheduling
@@ -123,8 +123,8 @@ export class Scheduler {
       d.unitsDone = 0; d.tasksDone = 0; d.computeMs = 0; d.msPerUnit = null; d.idleMs = 0;
     }
 
-    if (cfg.policy !== 'guided') {
-      // fixed-size tasks, carved up front
+    if (cfg.policy === 'dynamic' || cfg.policy === 'static') {
+      // fixed-size tasks, carved up front (guided and weighted carve on demand)
       while (j.remaining.length) this.#pushTask(this.#carve(cfg.chunk));
       if (cfg.policy === 'static') this.#splitStatic();
     }
@@ -162,12 +162,23 @@ export class Scheduler {
   }
 
   /** Guided self-scheduling: next chunk = remaining units / (2 x devices), clamped. */
-  #carveGuided() {
+  /**
+   * guided: chunk = remaining / (2P), shrinking as the job drains (Polychronopoulos & Kuck).
+   * weighted: the same, scaled by the requesting device's share of the pool's speed, so a slow phone
+   * is not handed a large chunk early on (weighted factoring, Hummel et al.). Speeds come from the
+   * calibration, pro rata to the threads in use; uncalibrated devices count as speed 1.
+   */
+  #carveGuided(dev) {
     const j = this.job;
     const left = j.remaining.reduce((s, r) => s + r[1], 0);
     if (left === 0) return null;
-    const p = Math.max(1, this.activeDevices().length);
-    const size = Math.max(j.cfg.chunk, Math.min(j.cfg.maxChunk, Math.ceil(left / (2 * p))));
+    const active = this.activeDevices();
+    let share = 1 / Math.max(1, active.length);
+    if (j.cfg.policy === 'weighted') {
+      const total = active.reduce((a, d) => a + deviceWeight(d), 0);
+      if (total > 0) share = deviceWeight(dev) / total;
+    }
+    const size = Math.max(j.cfg.chunk, Math.min(j.cfg.maxChunk, Math.ceil((left * share) / 2)));
     return this.#pushTask(this.#carve(size));
   }
 
@@ -219,7 +230,7 @@ export class Scheduler {
       }
       return null;
     }
-    if (j.cfg.policy === 'guided') return this.#carveGuided()?.id ?? null;
+    if (j.cfg.policy === 'guided' || j.cfg.policy === 'weighted') return this.#carveGuided(dev)?.id ?? null;
     return null;
   }
 
@@ -340,6 +351,13 @@ export class Scheduler {
              tasksPending: pending, tasksAssigned: assigned, unitsUncarved: uncarved,
              finished: j.finishedAt !== null };
   }
+}
+
+/** Relative speed of a device for weighted scheduling. */
+export function deviceWeight(d) {
+  const c = d.calibration;
+  if (!c || !(c.speed > 0)) return 1;
+  return c.speed * Math.min(1, d.threads / (c.threads || d.threads));
 }
 
 export function mergeRanges(ranges) {
