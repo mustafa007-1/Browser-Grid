@@ -18,13 +18,14 @@ This is a Parallel & Distributed Computing (Lab) project at Bahria University Is
 
 ## Final report
 
-- [Browser_Grid_Final_Report.pdf](docs/report/Browser_Grid_Final_Report.pdf) (17 pages) and the editable [.docx](docs/report/Browser_Grid_Final_Report.docx): design, implementation, testing, rehearsal results for E1–E6, discussion, the real-device evaluation protocol (Appendix A) and a live demo script (Appendix B).
+- [Browser_Grid_Final_Report.pdf](docs/report/Browser_Grid_Final_Report.pdf) (18 pages) and the editable [.docx](docs/report/Browser_Grid_Final_Report.docx): design, implementation, testing, rehearsal results for E1–E6, discussion, the real-device evaluation protocol (Appendix A) and a live demo script (Appendix B).
 - Rehearsal data: [docs/rehearsal/](docs/rehearsal/) (CSV, figures and summary tables). Headline numbers on four simulated devices of speed 1, ½, ⅓ and ¼:
   - dynamic scheduling was 1.92× faster than a static equal split;
   - 4-row tasks reached 0.87 of the pool's ideal speedup, while guided self-scheduling performed worst (a speed-weighted variant recovered most of the loss);
   - prefetching did not help on a network with no latency;
   - losing a device at 50% cost 3% with speculative re-execution and 7% without.
   - Every one of the 69 recorded runs reproduced the serial output bit for bit.
+- Real hardware so far: E1 on Mustafa's laptop (i7-10510U, 4 cores in a Linux VM) gave a 3.04× speedup on 4 threads (Karp–Flatt e ≈ 0.10), and the serial hash matched the cloud machine's exactly ([docs/laptop/](docs/laptop/)).
 
 ## Proposal
 
