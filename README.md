@@ -6,7 +6,7 @@ Browser Grid turns the laptops and smartphones on a local network into temporary
 
 This is a Parallel & Distributed Computing (Lab) project at Bahria University Islamabad, Department of Artificial Intelligence.
 
-> **Status: proposal stage.** This repository holds the project proposal (version 2) and the execution plan. No implementation exists yet; apart from a preliminary single-thread kernel benchmark, every result will come from the evaluation stage.
+> **Status: implemented, evaluation pending.** The coordinator, browser workers, dashboard, fault tolerance, baselines and experiment tooling are built and tested (unit tests, simulated-device tests and a headless-Chrome end-to-end test). Experiments E1–E6 still have to be run on the group's real laptops and phones; no measured results are reported yet.
 
 ## Team
 
@@ -24,6 +24,101 @@ This is a Parallel & Distributed Computing (Lab) project at Bahria University Is
   - the repository layout;
   - a week-by-week schedule with owners and completion criteria;
   - the test strategy, the experiment protocol and a cut line if time runs short.
+
+## Quick start
+
+Needs Node.js 20 or newer. Everything runs on one laptop (the coordinator) plus any devices on the same network.
+
+```bash
+npm install
+npm run reference -- --job default    # serial run on this laptop: T1 and the reference hash (~40 s)
+npm start                             # prints the dashboard link (with its token) and the join link
+```
+
+1. Open the **dashboard** link on the coordinator laptop. It shows a QR code with the join link.
+2. On each phone or laptop, scan the QR code or open `http://<coordinator-ip>:8080/join`. The page measures the device's speed and waits for work. Keep it open and in front.
+3. Press **Start job** on the dashboard. The image fills in band by band, coloured by iterations or by device. When the job ends, the run table shows the time, the speed-up against T1, S_ideal and whether the output hash matches the serial reference.
+
+No phones at hand? `npm run sim -- --url ws://localhost:8080/ws/worker --devices 3 --slowdown 1,2,4` starts simulated devices (same client code, Node threads instead of Web Workers, optionally slowed down).
+
+**Network.** Campus Wi-Fi usually isolates clients, so devices cannot reach the laptop. Use a phone hotspot or a spare router and connect every device, including the coordinator laptop, to it. Allow Node.js through the laptop's firewall.
+
+**HTTPS (optional, for the screen wake lock).** Some browsers allow the Screen Wake Lock only on HTTPS pages. With a certificate for the laptop's LAN address (for example from `mkcert 192.168.x.y`, installing mkcert's root CA on the phones), start with `npm start -- --cert cert.pem --key key.pem`. Without HTTPS, set the phones' screen timeout to a few minutes during runs instead.
+
+**Coordinator options:** `--port 8080`, `--cert/--key` for HTTPS, `--resume` to continue the last job from its checkpoint after a crash, `--token T` to choose the control token (default: random, printed), `--no-token` to let anyone on the network start jobs.
+
+## Running the experiments
+
+With the devices connected and the reference computed:
+
+```bash
+npm run experiment -- --preset all --reps 5 --token <token>   # E1-E6, 5 repetitions after 1 warm-up run
+npm run experiment -- --preset E2 --reps 5 --token <token>    # or one experiment at a time
+python3 bench/analyse.py                                       # figures in results/figures, tables in results/summary.md
+```
+
+| Preset | Runs | Notes |
+|---|---|---|
+| E1 | 1, 2, 4, 8, 16 threads on the first device that joined (up to its core count) | Amdahl fit and Karp–Flatt serial fraction |
+| E2 | 1 … N devices, every thread on each | Speed-up against S_ideal from each device's calibration |
+| E3 | Static equal split vs dynamic pull | Static gets no speculation, as a pure baseline |
+| E4 | Chunk 1, 4, 16, 64 rows; guided self-scheduling | Utilisation shows the communication share |
+| E5 | Prefetch 0, 1, 2, 4 | |
+| E6 | No fault; one device removed at 50% with and without speculation; two devices removed (with 3 or more devices) | The removed device reconnects after 1 s but sits out the rest of that job |
+
+Each run appends a row to `results/experiments.csv`: makespan, T1, speed-up, efficiency per thread, S_ideal, capacity efficiency (S / S_ideal), Karp–Flatt e, utilisation (compute time / available thread-time), reassigned tasks, timeouts, speculative copies, duplicates, devices lost, MB received and the hash check. Progress-over-time curves go to `results/timelines/` for the E6 plot. `--job small` runs a 512 × 512 job for a quick rehearsal (run `npm run reference -- --job small` first).
+
+## Tests
+
+```bash
+npm test            # unit tests + simulated-device tests (35 tests, ~30 s)
+npm run test:e2e    # headless Chrome: two browser tabs as workers and the dashboard (needs Chrome; CHROME_PATH to override)
+```
+
+The simulated-device tests run the real coordinator and check, for every case, that the assembled output is bit-identical to a serial run: the three scheduling policies; a device closing mid-job; a device that goes silent (suspended page) and is detected by the heartbeat monitor; fault injection with and without rejoining; a coordinator crash resumed from its checkpoint, recomputing only the missing rows; the HTTP API and its token; and the experiment runner. GitHub Actions runs both suites on every push.
+
+## Repository layout
+
+```
+coordinator/
+  server.js        HTTP + WebSocket server, job life cycle, fault injection, checkpoints, metrics
+  scheduler.js     task queue and policies (dynamic, static, guided), heartbeats, adaptive timeouts,
+                   reassignment, speculative copies, exactly-once acceptance (pure logic, no I/O)
+  job.js           job validation, result aggregation, SHA-256 of the output
+  checkpoint.js    atomic checkpoint files (completed ranges + partial output)
+shared/            code that runs in the browser and in Node
+  kernels.js       Mandelbrot and Monte Carlo kernels (deterministic IEEE-754 arithmetic)
+  protocol.js      message types and binary frame formats
+  device-client.js worker-device logic: connection, local queue, prefetch, heartbeats, cancel, rejoin
+  pool.js          compute-thread pool (Web Workers or worker_threads)
+public/            join page, dashboard, compute worker, styles
+bench/             serial reference, simulated devices, experiment runner, analysis (Python)
+test/              unit and simulation tests; test/e2e: headless Chrome
+proposal/, docs/   proposal v2 and the review and execution plan
+```
+
+## Protocol
+
+Workers connect to `/ws/worker`, dashboards to `/ws/dash`. Control messages are JSON text frames; results are binary.
+
+| Message | Direction | Fields |
+|---|---|---|
+| `hello` | worker → coordinator | `deviceId`, `name`, `cores`, `userAgent` |
+| `welcome` | coordinator → worker | `workerId`, `index`, `threads`, current `job` (or null), `jobSeq`, `prefetch` |
+| `calibrate` / `calibrated` | both | fixed 256 × 256 task run on all threads; reply `ms`, `threads` |
+| `job` | coordinator → worker | new `job`, `jobSeq`, `prefetch`, `threads` |
+| `request` | worker → coordinator | `n` tasks wanted (sent when tasks in hand < threads + prefetch) |
+| `tasks` | coordinator → worker | `jobSeq`, `tasks: [{taskId, attempt, start, count}]` (may be empty) |
+| `cancel` | coordinator → worker | `jobSeq`, `taskId` (finished elsewhere or timed out) |
+| `hb` | worker → coordinator | every 2 s: `busy`, `inHand`, `done`, `idleMs` |
+| `leave` | coordinator → worker | fault injection: disconnect, rejoin after `rejoinAfterMs` |
+| `done` | coordinator → worker | `jobSeq`, `hash`, `makespanMs` |
+
+**Result frame** (binary, little-endian): `jobSeq` u32, `taskId` u32, `attempt` u16, reserved u16, `computeMs` f32, then the payload (`count` × bytes per unit: one byte per pixel for Mandelbrot, a u32 hit count per block for Monte Carlo). Results of an old job, of unknown tasks or of the wrong size are ignored; the first result of a task wins and later copies are compared with it byte for byte.
+
+**Dashboard:** JSON `state` messages (devices, job summary, throughput timeline, run history) and binary band frames (`jobSeq`, `start`, `count`, `deviceIndex` as u32, then the pixels).
+
+**HTTP API:** `GET /api/state`, `GET /api/history`, `GET /api/job/:seq`, `GET /api/urls`, `GET /api/qr.svg?text=`; `POST /api/job` with `{job, sched, fault, label}` and `POST /api/stop` (both need the token if one is set).
 
 ## Problem statement
 
@@ -62,7 +157,7 @@ The coordinator has four parts: the **task queue**, a **pull-based scheduler**, 
 - A result is accepted only once per task ID, so nothing is counted twice.
 - The coordinator periodically **checkpoints** completed results, so it can resume a job after a restart.
 - At the end, the assembled image's hash is compared with a **serial reference** run.
-- **Optional result verification:** a sample of tasks is computed on two devices. Results are deterministic (IEEE-754 arithmetic), so the copies are compared by hash, similar to BOINC's redundant computing.
+- **Result cross-checking:** results are deterministic (IEEE-754 arithmetic), so whenever a task is computed twice (speculation or a timeout) the late copy is compared byte for byte with the accepted one, similar to BOINC's redundant computing. Deliberately duplicating a sample of tasks for verification is not implemented.
 
 ![Task lifecycle and workflow, including timeout-based reassignment](docs/figures/task-lifecycle.png)
 *Figure 2. Task lifecycle and workflow, including timeout-based reassignment.*
@@ -93,7 +188,7 @@ The coordinator has four parts: the **task queue**, a **pull-based scheduler**, 
 
 ## Technology
 
-| Technology | What it will do | Where it fits |
+| Technology | What it does | Where it fits |
 |---|---|---|
 | Node.js + `ws` | Runs the coordinator server | Coordinator laptop: queue, scheduler, heartbeat monitor, aggregator |
 | WebSockets | Two-way messaging | Between the coordinator and every worker: tasks, results, heartbeats |
@@ -158,6 +253,8 @@ All experiments use the Mandelbrot workload at 2048 × 2048 pixels with an itera
 | 5. Report and demo | 5 | Analysis, final report, live demonstration | Final submission |
 
 Weeks are counted from the project start. Owners, completion criteria and the test strategy are in the [execution plan](docs/Browser_Grid_Review_and_Execution_Plan.pdf).
+
+**Progress:** phases 1–3 are implemented and tested, and the phase 4 dashboard, calibration and experiment tooling are in place. Still to do: the Wi-Fi connectivity test with real phones, experiments E1–E6 on the group's devices, the report and the demo.
 
 ## Scope, limitations and risks
 
